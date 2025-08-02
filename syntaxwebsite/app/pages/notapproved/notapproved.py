@@ -4,7 +4,7 @@ from app.extensions import db, csrf, limiter, redis_controller
 from app.models.user import User
 from app.enums.BanType import BanType
 from app.util import auth
-from datetime import datetime, timedelta
+from datetime import datetime
 
 NotApprovedRoute = Blueprint('notapproved', __name__, template_folder="pages")
 
@@ -20,69 +20,70 @@ BanTypeToText = {
 
 @NotApprovedRoute.route("/not-approved", methods=["GET"])
 def not_approved():
-    CurrentUser : User = auth.GetCurrentUser()
+    CurrentUser: User = auth.GetCurrentUser()
     if CurrentUser is not None:
         return redirect("/")
 
-    if "not-approved-viewer" not in session:
+    user_id = session.get("not-approved-viewer")
+    if not user_id or not isinstance(user_id, int):
         abort(404)
-    
-    UserObj : User = User.query.filter_by(id=session["not-approved-viewer"]).first()
+
+    UserObj: User = User.query.filter_by(id=user_id).first()
     if UserObj is None:
-        del session["not-approved-viewer"]
+        session.pop("not-approved-viewer", None)
         abort(404)
-    
-    if UserObj.accountstatus == 4:
-        del session["not-approved-viewer"]
+
+    if UserObj.accountstatus in [1, 4]:
+        session.pop("not-approved-viewer", None)
         return redirect("/")
-    
-    if UserObj.accountstatus == 1:
-        del session["not-approved-viewer"]
-        return redirect("/")
-    
-    LatestUserBanObj : UserBan = UserBan.query.filter_by(userid=UserObj.id, acknowledged = False).order_by(UserBan.id.desc()).first()
+
+    LatestUserBanObj: UserBan = UserBan.query.filter_by(userid=UserObj.id, acknowledged=False).order_by(UserBan.id.desc()).first()
     if LatestUserBanObj is None:
-        del session["not-approved-viewer"]
+        session.pop("not-approved-viewer", None)
         UserObj.accountstatus = 1
         db.session.commit()
         return redirect("/")
+
     hasBanExpired = False
-    if LatestUserBanObj.expires_at is not None:
-        if LatestUserBanObj.expires_at < datetime.utcnow():
-            hasBanExpired = True
-    
-    return render_template("notapproved/banpage.html", user=UserObj, 
-                           userban=LatestUserBanObj, 
-                           banText=BanTypeToText[LatestUserBanObj.ban_type],
+    if LatestUserBanObj.expires_at and LatestUserBanObj.expires_at < datetime.utcnow():
+        hasBanExpired = True
+
+    return render_template("notapproved/banpage.html",
+                           user=UserObj,
+                           userban=LatestUserBanObj,
+                           banText=BanTypeToText.get(LatestUserBanObj.ban_type, "Unknown Ban"),
                            hasBanExpired=hasBanExpired)
 
 @NotApprovedRoute.route("/not-approved", methods=["POST"])
 def not_approved_post():
-    CurrentUser : User = auth.GetCurrentUser()
+    CurrentUser: User = auth.GetCurrentUser()
     if CurrentUser is not None:
         return redirect("/")
-    if "not-approved-viewer" not in session:
+
+    user_id = session.get("not-approved-viewer")
+    if not user_id or not isinstance(user_id, int):
         abort(404)
 
-    UserObj : User = User.query.filter_by(id=session["not-approved-viewer"]).first()
+    UserObj: User = User.query.filter_by(id=user_id).first()
     if UserObj is None:
-        del session["not-approved-viewer"]
+        session.pop("not-approved-viewer", None)
         abort(404)
-    
-    if UserObj.accountstatus == 1:
-        del session["not-approved-viewer"]
+
+    if UserObj.accountstatus != 0:
+        session.pop("not-approved-viewer", None)
         return redirect("/")
-    
-    LatestUserBanObj : UserBan = UserBan.query.filter_by(userid=UserObj.id, acknowledged = False).order_by(UserBan.id.desc()).first()
+
+    LatestUserBanObj: UserBan = UserBan.query.filter_by(userid=UserObj.id, acknowledged=False).order_by(UserBan.id.desc()).first()
     if LatestUserBanObj is None:
-        del session["not-approved-viewer"]
+        session.pop("not-approved-viewer", None)
         UserObj.accountstatus = 1
         db.session.commit()
         return redirect("/")
-    
+
     LatestUserBanObj.acknowledged = True
     UserObj.accountstatus = 1
     db.session.commit()
-    del session["not-approved-viewer"]
+
+    session.pop("not-approved-viewer", None)
     flash("Your account has been reactivated", "success")
     return redirect("/login")
